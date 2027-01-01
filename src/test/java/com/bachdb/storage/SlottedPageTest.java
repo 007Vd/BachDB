@@ -21,13 +21,13 @@ class SlottedPageTest {
         Page page = new Page(0);
         SlottedPage slottedPage = new SlottedPage(page);
 
-        Record record = new Record(1, "Bach");
+        Record record = Record.set("composer", "Bach");
 
         int slotId = slottedPage.insertRecord(record);
 
         Record retrieved = slottedPage.getRecord(slotId);
 
-        assertEquals(1, retrieved.getId());
+        assertEquals("composer", retrieved.getKey());
         assertEquals("Bach", retrieved.getValue());
     }
 
@@ -36,15 +36,26 @@ class SlottedPageTest {
         Page page = new Page(0);
         SlottedPage slottedPage = new SlottedPage(page);
 
-        slottedPage.insertRecord(new Record(1, "Bach"));
-        slottedPage.insertRecord(new Record(2, "Mozart"));
-        slottedPage.insertRecord(new Record(3, "Beethoven"));
+        slottedPage.insertRecord( Record.set("composer1", "Bach"));
+        slottedPage.insertRecord( Record.set("composer2", "Mozart"));
+        slottedPage.insertRecord( Record.set("composer3", "Beethoven"));
 
         assertEquals(3, slottedPage.getSlotCount());
 
-        assertEquals("Bach", slottedPage.getRecord(0).getValue());
-        assertEquals("Mozart", slottedPage.getRecord(1).getValue());
-        assertEquals("Beethoven", slottedPage.getRecord(2).getValue());
+        assertEquals(
+                "Bach",
+                slottedPage.getRecord(0).getValue()
+        );
+
+        assertEquals(
+                "Mozart",
+                slottedPage.getRecord(1).getValue()
+        );
+
+        assertEquals(
+                "Beethoven",
+                slottedPage.getRecord(2).getValue()
+        );
     }
 
     @Test
@@ -61,17 +72,25 @@ class SlottedPageTest {
     @Test
     void shouldPreserveRecordsWhenReopened() {
         Page page = new Page(0);
+
         SlottedPage first = new SlottedPage(page);
 
-        first.insertRecord(new Record(1, "Bach"));
-        first.insertRecord(new Record(2, "Mozart"));
+        first.insertRecord(Record.set("composer1", "Bach"));
+        first.insertRecord(Record.set("composer2", "Mozart"));
 
-        // Reopen the same underlying page data.
         SlottedPage reopened = new SlottedPage(page);
 
         assertEquals(2, reopened.getSlotCount());
-        assertEquals("Bach", reopened.getRecord(0).getValue());
-        assertEquals("Mozart", reopened.getRecord(1).getValue());
+
+        assertEquals(
+                "Bach",
+                reopened.getRecord(0).getValue()
+        );
+
+        assertEquals(
+                "Mozart",
+                reopened.getRecord(1).getValue()
+        );
     }
 
     @Test

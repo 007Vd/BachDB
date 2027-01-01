@@ -1,70 +1,36 @@
 
 package com.bachdb;
 
-import com.bachdb.model.Entry;
-import com.bachdb.storage.KeyValueStore;
-import com.bachdb.storage.LogManager;
+import com.bachdb.storage.StorageEngine;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.List;
+import java.util.Objects;
 
 public class Database implements AutoCloseable {
 
-    private final KeyValueStore store;
-    private final LogManager logManager;
+    private final StorageEngine storageEngine;
 
-    public Database(Path logFilePath) throws IOException {
+    public Database(Path filePath) throws IOException {
+        Objects.requireNonNull(filePath, "Database file path cannot be null");
 
-        this.store = new KeyValueStore();
-        this.logManager = new LogManager(logFilePath);
-
-        recover();
-    }
-
-    private void recover() throws IOException {
-
-        List<Entry> entries = logManager.readAll();
-
-        for (Entry entry : entries) {
-
-            if (entry.getOperation() == Entry.Operation.SET) {
-                store.set(entry.getKey(), entry.getValue());
-            } else if (entry.getOperation() == Entry.Operation.DELETE) {
-                store.delete(entry.getKey());
-            }
-        }
+        this.storageEngine = new StorageEngine(filePath);
     }
 
     public void set(String key, String value) throws IOException {
-
-        Entry entry = new Entry(
-                Entry.Operation.SET,
-                key,
-                value);
-
-        logManager.append(entry);
-        store.set(key, value);
+        storageEngine.set(key, value);
     }
 
-    public String get(String key) {
-
-        return store.get(key);
+    public String get(String key) throws IOException {
+        return storageEngine.get(key);
     }
 
     public void delete(String key) throws IOException {
-
-        Entry entry = new Entry(
-                Entry.Operation.DELETE,
-                key,
-                null);
-
-        logManager.append(entry);
-        store.delete(key);
+        storageEngine.delete(key);
     }
 
     @Override
     public void close() throws IOException {
-        logManager.close();
+        storageEngine.close();
     }
 }

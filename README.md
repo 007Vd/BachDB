@@ -1,8 +1,10 @@
+
+
 # BachDB
 
 **BachDB** is a relational database engine being built from scratch in Java. The project explores database internals, progressing from persistent key-value storage to page-based storage, indexing, SQL execution, and transaction management.
 
-> **Project status:** Phase 1 completed. Phase 2 components implemented; integration of Phase 1 and Phase 2 is pending.
+> **Project status:** Phase 1 completed. Phase 2 completed and integrated. Phase 3 — B+ Tree Indexing — is next.
 >
 > This is an ongoing learning project, not a production-ready database.
 
@@ -15,65 +17,108 @@ The first milestone implements a persistent key-value store with four main compo
 - **`Entry`** — represents state-changing operations (`SET` and `DELETE`).
 - **`LogManager`** — appends operations to a persistent log file and reads logged entries.
 - **`KeyValueStore`** — maintains the current key-value state in memory using a Java `HashMap`.
-- **`Database`** — coordinates the store and log manager, exposes the database API, and reconstructs state by replaying the log during startup.
+- **`Database` (original implementation)** — coordinates the store and log manager, exposes the database API, and reconstructs state by replaying the log during startup.
 
 **Supported operations**
 
-| Operation         | Behaviour                                                                          |
-| ----------------- | ---------------------------------------------------------------------------------- |
-| `SET(key, value)` | Appends an operation to the log and updates the in-memory map.                     |
-| `GET(key)`        | Retrieves the current value from memory. Returns `null` if the key does not exist. |
-| `DELETE(key)`     | Appends a deletion operation to the log and removes the key from memory.           |
+| Operation | Behaviour |
+|---|---|
+| `SET(key, value)` | Appends an operation to the log and updates the in-memory map. |
+| `GET(key)` | Retrieves the current value from memory. Returns `null` if the key does not exist. |
+| `DELETE(key)` | Appends a deletion operation to the log and removes the key from memory. |
 
 Only state-changing operations are persisted. `GET` does not modify the database.
 
-### Phase 2 — Page-Based Storage
+The original Phase 1 implementation and its tests are retained in the project.
 
-The second milestone introduces fixed-size pages and the components required to organise records on disk.
+### Phase 2 — Page-Based Storage Engine
 
-The following components have been implemented:
+Phase 2 replaces the active database storage path with a page-based storage engine.
+
+The implementation consists of:
 
 - **`Page`** — represents a fixed-size 4096-byte storage page.
 - **`PageManager`** — reads and writes pages using Java NIO `FileChannel`.
-- **`Record`** — serializes and deserializes records using `ByteBuffer` and UTF-8 encoding.
+- **`Record`** — serializes and deserializes key-value records into binary form using `ByteBuffer` and UTF-8 encoding. Supports `SET` and `DELETE` operations.
 - **`SlottedPage`** — stores multiple records inside a page using a header, slot directory, and record data area.
-- **`PageAllocator`** — allocates page IDs, tracks allocated pages, and reuses freed page IDs.
+- **`PageAllocator`** — allocates page IDs, tracks allocated pages, and supports freeing and reusing page IDs.
+- **`StorageEngine`** — coordinates page allocation, record storage, retrieval, deletion, and index reconstruction during startup.
+- **`Database`** — provides the public API and delegates database operations to `StorageEngine`.
 
-These components have individual implementations and tests. They have not yet been integrated with the Phase 1 `Database` API.
+**Supported operations**
+
+| Operation | Behaviour |
+|---|---|
+| `SET(key, value)` | Serializes and stores a record on a page and updates the in-memory index. |
+| `GET(key)` | Uses the in-memory index to locate and retrieve the stored record. |
+| `DELETE(key)` | Appends a deletion tombstone and removes the key from the active index. |
+
+The storage engine reconstructs its in-memory index by scanning stored pages during startup. Deletion tombstones ensure that deleted keys remain deleted after restarting the database.
 
 ## Architecture
 
-### Phase 1 — Key-Value Storage
+### Active Architecture — Phase 2
 
 ```mermaid
 flowchart TD
     A[Application] --> B[Database API]
 
-    B -->|SET / DELETE| C[LogManager]
-    B -->|SET / GET / DELETE| D[KeyValueStore]
+    B --> C[StorageEngine]
 
-    C --> E[(Append-only log file)]
-    E -->|Replay on startup| C
-    C -->|Apply operations| D
+    C --> D[In-Memory HashMap Index]
+    C --> E[PageAllocator]
+    C --> F[PageManager]
 
-    D --> F[(In-memory HashMap)]
+    F --> G[Page]
+    G --> H[SlottedPage]
+    H --> I[Record]
+
+    F --> J[(Database File)]
+
+    J -->|Read pages during startup| C
+    C -->|Rebuild index| D
 ```
 
-### Phase 2 — Page-Based Storage
+### Storage Operation Flow
 
 ```mermaid
 flowchart TD
-    A[PageManager] --> B[Page]
-    B --> C[SlottedPage]
-    C --> D[Record]
+    A[Database API] --> B[StorageEngine]
+    B --> C{Operation}
 
-    E[PageAllocator] --> A
-    E --> C
+    C -->|SET| D[Serialize Record]
+    D --> E[Find page with free space]
+    E --> F[Insert into SlottedPage]
+    F --> G[Write page to disk]
+    G --> H[Update HashMap Index]
 
-    A --> F[(Data file)]
+    C -->|GET| I[Lookup key in HashMap]
+    I --> J[Read corresponding page]
+    J --> K[Retrieve record]
+
+    C -->|DELETE| L[Append DELETE tombstone]
+    L --> M[Write page to disk]
+    M --> N[Remove key from index]
 ```
 
-The two architectures currently represent separate implementations. Their integration is the next development task.
+### Startup Recovery
+
+```mermaid
+flowchart TD
+    A[Open Database File] --> B[Initialize PageManager]
+    B --> C[Initialize PageAllocator]
+    C --> D[Scan Existing Pages]
+    D --> E[Read Records in Slot Order]
+    E --> F{Record Operation}
+
+    F -->|SET| G[Insert or Update Index Entry]
+    F -->|DELETE| H[Remove Index Entry]
+
+    G --> I{More Records?}
+    H --> I
+    I -->|Yes| E
+    I -->|No| J[Database Ready]
+```
 
 ## Technology Stack
 
@@ -83,8 +128,6 @@ The two architectures currently represent separate implementations. Their integr
 - **File I/O:** Java NIO (`FileChannel`, `Files`, `Path`)
 - **Binary data handling:** `ByteBuffer`
 - **In-memory data structures:** `HashMap`, `BitSet`
-
-
 
 ## Getting Started
 
@@ -114,32 +157,59 @@ Compile without running tests:
 mvn clean compile
 ```
 
-## Phase 1 — Current API
+### Run the Application
 
-The existing `Database` API supports key-value operations:
+```bash
+mvn exec:java -Dexec.mainClass="com.bachdb.App"
+```
+
+The application uses the database file:
+
+```text
+data/bachdb.db
+```
+
+## Database API
+
+The public `Database` API provides a simple interface over the integrated storage engine.
 
 ```java
-import com.bachdb.Database;
+package com.bachdb;
+
+import java.io.IOException;
 import java.nio.file.Path;
 
 public class Example {
-    public static void main(String[] args) throws Exception {
-        Path logPath = Path.of("data", "bachdb.log");
 
-        try (Database db = new Database(logPath)) {
-            db.set("name", "Vijit");
-            db.set("city", "Gwalior");
+    public static void main(String[] args) {
 
-            System.out.println(db.get("name"));
+        Path databasePath = Path.of("data", "bachdb.db");
 
-            db.delete("city");
-            System.out.println(db.get("city"));
+        try (Database db = new Database(databasePath)) {
+
+            db.set("composer", "Johann Sebastian Bach");
+            db.set("period", "Baroque");
+
+            System.out.println(db.get("composer"));
+
+            db.delete("period");
+
+            System.out.println(db.get("period"));
+        } catch (IOException e) {
+            System.err.println(e.getMessage());
         }
     }
 }
 ```
 
-## Phase 2 — Storage Design
+Expected output:
+
+```text
+Johann Sebastian Bach
+null
+```
+
+## Storage Design
 
 ### Page
 
@@ -149,21 +219,23 @@ Each page has a fixed size of 4096 bytes and provides a byte-array-backed `ByteB
 
 Uses positional file operations to read and write pages at offsets calculated from their page IDs:
 
-[
+\[
 \text{offset} = \text{pageId} \times 4096
-]
+\]
 
 ### Record
 
-Records are serialized into binary form using:
+Records are serialized into binary form using the following layout:
 
-| Field        |     Size |
-| ------------ | -------: |
-| Record ID    |  4 bytes |
-| Value length |  4 bytes |
-| Value        | Variable |
+| Field | Size |
+|---|---:|
+| Operation | 1 byte |
+| Key length | 4 bytes |
+| Value length | 4 bytes |
+| Key | Variable |
+| Value | Variable |
 
-The value is encoded using UTF-8.
+Both key and value strings are encoded using UTF-8. A `DELETE` record contains no value.
 
 ### SlottedPage
 
@@ -177,92 +249,43 @@ This allows records to be retrieved through their slot IDs without sequentially 
 
 ### PageAllocator
 
-Tracks page allocation using an in-memory `BitSet`. It identifies existing pages from the data file size, allocates available page IDs, and supports freeing and reusing page IDs.
+Tracks page allocation using an in-memory `BitSet`. It identifies existing pages from the database file size and allocates available page IDs.
 
-Persistent allocation metadata has not yet been implemented.
+It supports freeing and reusing page IDs within the allocator's lifetime. Persistent allocation metadata has not yet been implemented.
 
-## Development Roadmap
+### StorageEngine
 
-- [x] **Phase 1 — Persistent Key-Value Storage**
+The storage engine coordinates the page-based components.
 
-  - In-memory key-value store.
-  - `SET`, `GET`, and `DELETE`.
-  - Append-only log persistence.
-  - Serialization and deserialization.
-  - Startup recovery through log replay.
+Its responsibilities include:
 
-- [x] **Phase 2 — Page-Based Storage Components**
+- Storing serialized records in slotted pages.
+- Finding available space in existing pages.
+- Allocating new pages when necessary.
+- Maintaining an in-memory `HashMap` index mapping keys to record locations.
+- Retrieving records using their indexed locations.
+- Handling deletion through tombstone records.
+- Rebuilding the index by scanning pages during startup.
 
-  - Fixed-size 4096-byte pages.
-  - Page abstraction and page manager.
-  - Record serialization and deserialization.
-  - Slotted pages.
-  - Basic page allocation and reuse.
+The current index is rebuilt from disk on every startup. It is not yet a persistent or ordered index.
 
-- [ ] **Phase 2 Integration — Storage Engine**
-
-  - Adapt records to represent Phase 1 key-value data.
-  - Build a storage engine around the page components.
-  - Implement persistent key-value insertion and retrieval.
-  - Implement deletion.
-  - Integrate the new storage engine with `Database`.
-  - Verify persistence across restarts.
-  - Preserve existing Phase 1 functionality.
-
-- [ ] **Phase 3 — B+ Tree Indexing**
-
-  - B+ Tree implementation.
-  - Search and insertion.
-  - Node splitting and merging.
-  - Deletion and rebalancing.
-  - Range queries and index scans.
-
-- [ ] **Phase 4 — SQL Parser and Execution Engine**
-
-  - Lexer and tokenizer.
-  - Parser and abstract syntax tree.
-  - `CREATE TABLE`.
-  - `INSERT`, `SELECT`, `UPDATE`, and `DELETE`.
-  - `WHERE` and `ORDER BY`.
-  - Query execution.
-
-- [ ] **Phase 5 — Transactions and Crash Recovery**
-
-  - Transaction manager.
-  - Write-Ahead Logging.
-  - Commit and rollback.
-  - Undo/redo recovery.
-  - Concurrency control.
-
-- [ ] **Phase 6 — Buffer Pool and Query Optimization**
-
-  - Buffer pool and page cache.
-  - LRU replacement.
-  - Dirty-page management.
-  - Sequential scans and index scans.
-  - Basic query optimization.
-
-- [ ] **Phase 7 — Benchmarking and Optimization**
-
-  - Insert throughput.
-  - Point and range query performance.
-  - Sequential scan performance.
-  - Memory and disk usage.
-  - Comparison with SQLite.
-  - Performance optimization.
 
 ## Current Limitations
 
-- Phase 1 and Phase 2 are not yet integrated.
-- The current `Record` representation uses an integer ID and string value, rather than the key-value representation used by Phase 1.
-- Page allocation metadata is currently maintained in memory and does not persist across restarts.
-- The Phase 1 log uses a simple pipe-delimited text format.
-- Log compaction and checkpointing are not implemented.
-- The page storage components do not yet provide a complete database-level persistence and recovery mechanism.
-- Transactions, concurrency control, indexing, and SQL execution have not been implemented.
+- The active index is an in-memory `HashMap`, rebuilt by scanning the database file during startup.
+- B+ Tree indexing and range queries are not yet implemented.
+- Page allocation metadata is maintained in memory and is not persisted independently.
+- Deleted and updated records remain on disk; compaction and space reclamation are not implemented.
+- The storage engine does not yet provide transactional guarantees or complete crash recovery.
+- Page writes do not yet have a complete durability protocol.
+- Concurrent access and locking are not implemented.
+- SQL parsing and execution are not implemented.
+
+The original Phase 1 log-based classes remain in the codebase as a separate implementation. The active `Database` API uses the Phase 2 `StorageEngine`.
 
 ## Project Direction
 
 BachDB is being developed incrementally to understand and implement the internal mechanisms of relational database systems.
 
-The immediate objective is to integrate the persistent key-value functionality from Phase 1 with the page-based storage components from Phase 2. Subsequent milestones will build on this integrated storage foundation.
+With persistent page-based storage integrated, the next objective is to implement a B+ Tree index. This will replace the current linear index-reconstruction and hash-based lookup approach with an ordered tree structure, laying the groundwork for efficient point lookups, range queries, and eventually SQL query execution.
+

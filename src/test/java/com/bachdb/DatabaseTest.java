@@ -1,77 +1,111 @@
 
 package com.bachdb;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class DatabaseTest {
 
-    private final Path logFile = Path.of("data", "bachdb.log");
+    @TempDir
+    Path tempDir;
 
-    @BeforeEach
-    void cleanLogFile() throws IOException {
-        Files.deleteIfExists(logFile);
+    @Test
+    void shouldStoreAndRetrieveValue() throws IOException {
+
+        Path file = tempDir.resolve("database.db");
+
+        try (Database database = new Database(file)) {
+            database.set("composer", "Bach");
+
+            assertEquals("Bach", database.get("composer"));
+        }
     }
 
     @Test
-    void shouldSetAndGetValue() throws IOException {
+    void shouldReturnNullForMissingKey() throws IOException {
 
-        try (Database db = new Database(logFile)) {
+        Path file = tempDir.resolve("missing.db");
 
-            db.set("name", "Vijit");
-
-            assertEquals("Vijit", db.get("name"));
+        try (Database database = new Database(file)) {
+            assertNull(database.get("unknown"));
         }
     }
 
     @Test
     void shouldDeleteValue() throws IOException {
 
-        try (Database db = new Database(logFile)) {
+        Path file = tempDir.resolve("delete.db");
 
-            db.set("name", "Vijit");
-            db.delete("name");
+        try (Database database = new Database(file)) {
+            database.set("composer", "Bach");
+            database.delete("composer");
 
-            assertNull(db.get("name"));
+            assertNull(database.get("composer"));
         }
     }
 
     @Test
-    void shouldRecoverDataAfterReopeningDatabase() throws IOException {
+    void shouldPersistValueAfterRestart() throws IOException {
 
-        // First database instance
-        try (Database db = new Database(logFile)) {
+        Path file = tempDir.resolve("persistence.db");
 
-            db.set("name", "Vijit");
-            db.set("age", "21");
+        try (Database database = new Database(file)) {
+            database.set("composer", "Bach");
         }
 
-        // Second database instance
-        try (Database db = new Database(logFile)) {
-
-            assertEquals("Vijit", db.get("name"));
-            assertEquals("21", db.get("age"));
+        try (Database database = new Database(file)) {
+            assertEquals("Bach", database.get("composer"));
         }
     }
 
     @Test
-    void shouldRecoverDeletedEntriesCorrectly() throws IOException {
+    void shouldPersistDeletionAfterRestart() throws IOException {
 
-        try (Database db = new Database(logFile)) {
+        Path file = tempDir.resolve("delete-recovery.db");
 
-            db.set("name", "Vijit");
-            db.delete("name");
+        try (Database database = new Database(file)) {
+            database.set("composer", "Bach");
+            database.delete("composer");
         }
 
-        try (Database db = new Database(logFile)) {
+        try (Database database = new Database(file)) {
+            assertNull(database.get("composer"));
+        }
+    }
 
-            assertNull(db.get("name"));
+    @Test
+    void shouldPersistUpdatedValueAfterRestart() throws IOException {
+
+        Path file = tempDir.resolve("update.db");
+
+        try (Database database = new Database(file)) {
+            database.set("composer", "Bach");
+            database.set("composer", "Mozart");
+        }
+
+        try (Database database = new Database(file)) {
+            assertEquals("Mozart", database.get("composer"));
+        }
+    }
+
+    @Test
+    void shouldPersistReinsertedValueAfterDeletion() throws IOException {
+
+        Path file = tempDir.resolve("reinsert.db");
+
+        try (Database database = new Database(file)) {
+            database.set("composer", "Bach");
+            database.delete("composer");
+            database.set("composer", "Beethoven");
+        }
+
+        try (Database database = new Database(file)) {
+            assertEquals("Beethoven", database.get("composer"));
         }
     }
 }

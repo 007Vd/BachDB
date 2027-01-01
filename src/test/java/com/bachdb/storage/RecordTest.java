@@ -10,82 +10,112 @@ import static org.junit.jupiter.api.Assertions.*;
 class RecordTest {
 
     @Test
-    void shouldSerializeRecord() {
-
-        Record record = new Record(1, "Vijit");
+    void shouldSerializeSetRecord() {
+        Record record = Record.set("composer", "Bach");
 
         byte[] data = record.serialize();
-
-        assertEquals(13, data.length);
-
-        ByteBuffer buffer = ByteBuffer.wrap(data);
-
-        assertEquals(1, buffer.getInt());
-        assertEquals(5, buffer.getInt());
-    }
-
-    @Test
-    void shouldDeserializeRecord() {
-
-        Record original = new Record(1, "Vijit");
-
-        byte[] data = original.serialize();
 
         Record restored = Record.deserialize(
                 ByteBuffer.wrap(data)
         );
 
-        assertEquals(original.getId(), restored.getId());
-        assertEquals(original.getValue(), restored.getValue());
+        assertEquals(Record.Operation.SET, restored.getOperation());
+        assertEquals("composer", restored.getKey());
+        assertEquals("Bach", restored.getValue());
     }
 
     @Test
-    void shouldHandleEmptyString() {
+    void shouldSerializeDeleteRecord() {
+        Record record = Record.delete("composer");
 
-        Record original = new Record(1, "");
+        byte[] data = record.serialize();
 
         Record restored = Record.deserialize(
-                ByteBuffer.wrap(original.serialize())
+                ByteBuffer.wrap(data)
         );
 
-        assertEquals(1, restored.getId());
+        assertEquals(Record.Operation.DELETE, restored.getOperation());
+        assertEquals("composer", restored.getKey());
+        assertNull(restored.getValue());
+    }
+
+    @Test
+    void shouldSupportEmptySetValue() {
+        Record record = Record.set("key", "");
+
+        Record restored = Record.deserialize(
+                ByteBuffer.wrap(record.serialize())
+        );
+
         assertEquals("", restored.getValue());
     }
 
     @Test
-    void shouldHandleUnicodeCharacters() {
-
-        Record original = new Record(1, "Gwalior 🚀");
+    void shouldSupportUnicode() {
+        Record record = Record.set("composer", "बाख");
 
         Record restored = Record.deserialize(
-                ByteBuffer.wrap(original.serialize())
+                ByteBuffer.wrap(record.serialize())
         );
 
-        assertEquals(original.getValue(), restored.getValue());
+        assertEquals("बाख", restored.getValue());
     }
 
     @Test
-    void shouldRejectNegativeId() {
+    void shouldSupportSpecialCharacters() {
+        Record record = Record.set("key|1", "value\nwith|symbols");
 
+        Record restored = Record.deserialize(
+                ByteBuffer.wrap(record.serialize())
+        );
+
+        assertEquals("key|1", restored.getKey());
+        assertEquals("value\nwith|symbols", restored.getValue());
+    }
+
+    @Test
+    void shouldRejectNullKey() {
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new Record(-1, "Vijit")
+                () -> Record.set(null, "value")
         );
     }
 
     @Test
-    void shouldRejectNullValue() {
+    void shouldRejectEmptyKey() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> Record.set("", "value")
+        );
+    }
 
+    @Test
+    void shouldRejectNullSetValue() {
         assertThrows(
                 NullPointerException.class,
-                () -> new Record(1, null)
+                () -> Record.set("key", null)
         );
     }
 
     @Test
     void shouldRejectInsufficientBytes() {
+        ByteBuffer buffer = ByteBuffer.allocate(2);
 
-        ByteBuffer buffer = ByteBuffer.allocate(4);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> Record.deserialize(buffer)
+        );
+    }
+
+    @Test
+    void shouldRejectInvalidOperation() {
+        ByteBuffer buffer = ByteBuffer.allocate(10);
+
+        buffer.put((byte) 99);
+        buffer.putInt(1);
+        buffer.putInt(0);
+        buffer.put((byte) 'a');
+        buffer.flip();
 
         assertThrows(
                 IllegalArgumentException.class,
