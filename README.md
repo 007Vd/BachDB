@@ -1,33 +1,49 @@
 # BachDB
 
-**BachDB** is an educational relational database engine being built from scratch in Java. The project explores the internal components that make a database work, starting with persistent key-value storage and gradually progressing toward page-based storage, indexing, SQL execution, and transaction management.
+**BachDB** is a relational database engine being built from scratch in Java. The project explores database internals, progressing from persistent key-value storage to page-based storage, indexing, SQL execution, and transaction management.
 
-The name *BachDB* is inspired by classical music.
-
-> **Project status:** Early development — Phase 1 (Persistent Key-Value Storage).
+> **Project status:** Phase 1 completed. Phase 2 components implemented; integration of Phase 1 and Phase 2 is pending.
 >
 > This is an ongoing learning project, not a production-ready database.
 
-## Current implementation
+## Current Implementation
 
-The first milestone establishes a small persistent key-value store with three main components:
+### Phase 1 — Persistent Key-Value Storage
 
-- **`Entry`** — represents a state-changing operation (`SET` or `DELETE`).
+The first milestone implements a persistent key-value store with four main components:
+
+- **`Entry`** — represents state-changing operations (`SET` and `DELETE`).
 - **`LogManager`** — appends operations to a persistent log file and reads logged entries.
-- **`KeyValueStore`** — maintains the latest key-value state in memory using a Java `HashMap`.
-- **`Database`** — coordinates the in-memory store and log manager, exposes the database API, and rebuilds the in-memory state by replaying the log when the database is opened.
+- **`KeyValueStore`** — maintains the current key-value state in memory using a Java `HashMap`.
+- **`Database`** — coordinates the store and log manager, exposes the database API, and reconstructs state by replaying the log during startup.
 
-### Supported operations
+**Supported operations**
 
-| Operation | Behaviour |
-|---|---|
-| `SET(key, value)` | Appends a `SET` record to the log and updates the in-memory map. |
-| `GET(key)` | Reads the current value from the in-memory map. Returns `null` when the key does not exist. |
-| `DELETE(key)` | Appends a `DELETE` record to the log and removes the key from the in-memory map. |
+| Operation         | Behaviour                                                                          |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `SET(key, value)` | Appends an operation to the log and updates the in-memory map.                     |
+| `GET(key)`        | Retrieves the current value from memory. Returns `null` if the key does not exist. |
+| `DELETE(key)`     | Appends a deletion operation to the log and removes the key from memory.           |
 
-Only state-changing operations (`SET` and `DELETE`) are written to the log. `GET` is a read operation and does not change persistent state.
+Only state-changing operations are persisted. `GET` does not modify the database.
+
+### Phase 2 — Page-Based Storage
+
+The second milestone introduces fixed-size pages and the components required to organise records on disk.
+
+The following components have been implemented:
+
+- **`Page`** — represents a fixed-size 4096-byte storage page.
+- **`PageManager`** — reads and writes pages using Java NIO `FileChannel`.
+- **`Record`** — serializes and deserializes records using `ByteBuffer` and UTF-8 encoding.
+- **`SlottedPage`** — stores multiple records inside a page using a header, slot directory, and record data area.
+- **`PageAllocator`** — allocates page IDs, tracks allocated pages, and reuses freed page IDs.
+
+These components have individual implementations and tests. They have not yet been integrated with the Phase 1 `Database` API.
 
 ## Architecture
+
+### Phase 1 — Key-Value Storage
 
 ```mermaid
 flowchart TD
@@ -37,139 +53,73 @@ flowchart TD
     B -->|SET / GET / DELETE| D[KeyValueStore]
 
     C --> E[(Append-only log file)]
-    E -->|Read entries on startup| C
-    C -->|Replay SET / DELETE entries| D
+    E -->|Replay on startup| C
+    C -->|Apply operations| D
 
     D --> F[(In-memory HashMap)]
 ```
 
-### Write flow
-
-For a `SET` or `DELETE` operation:
-
-1. The application calls the corresponding method on `Database`.
-2. `Database` creates an `Entry` representing the operation.
-3. `LogManager` appends the entry to the log file.
-4. After the append succeeds, `Database` applies the operation to `KeyValueStore`.
-
-Writing to the log before changing the in-memory state means a failed append does not leave the in-memory map updated while the persistent log remains unchanged.
-
-### Read flow
-
-A `GET` request is served directly by `KeyValueStore`. The log is not scanned for every read. This gives average-case constant-time lookup with a `HashMap`, rather than repeatedly scanning the operation history.
-
-### Startup recovery flow
-
-The in-memory map is volatile, so it starts empty whenever a new `Database` instance is created. The database reconstructs its current state by replaying the log in order:
+### Phase 2 — Page-Based Storage
 
 ```mermaid
 flowchart TD
-    A[Open Database] --> B[Create empty KeyValueStore]
-    B --> C[Open LogManager]
-    C --> D[Read log entries]
-    D --> E{More entries?}
-    E -->|Yes| F{Operation type}
-    F -->|SET| G[Insert or update key in map]
-    F -->|DELETE| H[Remove key from map]
-    G --> E
-    H --> E
-    E -->|No| I[Database ready]
+    A[PageManager] --> B[Page]
+    B --> C[SlottedPage]
+    C --> D[Record]
+
+    E[PageAllocator] --> A
+    E --> C
+
+    A --> F[(Data file)]
 ```
 
-For example, replaying the following entries:
+The two architectures currently represent separate implementations. Their integration is the next development task.
 
-```text
-SET|name|Vijit
-SET|age|21
-DELETE|age|
-SET|age|22
-```
-
-reconstructs this in-memory state:
-
-```text
-name -> Vijit
-age  -> 22
-```
-
-## Technology stack
+## Technology Stack
 
 - **Language:** Java 17
 - **Build tool:** Apache Maven
 - **Testing:** JUnit 5
 - **File I/O:** Java NIO (`FileChannel`, `Files`, `Path`)
-- **In-memory data structure:** `HashMap`
+- **Binary data handling:** `ByteBuffer`
+- **In-memory data structures:** `HashMap`, `BitSet`
 
-## Project structure
 
-The current source layout is:
 
-```text
-BachDB/
-├── data/
-│   └── bachdb.log
-├── src/
-│   ├── main/
-│   │   └── java/
-│   │       └── com/
-│   │           └── bachdb/
-│   │               ├── Database.java
-│   │               ├── model/
-│   │               │   └── Entry.java
-│   │               └── storage/
-│   │                   ├── KeyValueStore.java
-│   │                   └── LogManager.java
-│   └── test/
-│       └── java/
-│           └── com/
-│               └── bachdb/
-│                   ├── DatabaseTest.java
-│                   ├── model/
-│                   │   └── EntryTest.java
-│                   └── storage/
-│                       ├── KeyValueStoreTest.java
-│                       └── LogManagerTest.java
-├── pom.xml
-└── README.md
-```
-
-The current development setup uses `data/bachdb.log` as its log file. `LogManager.readAll()` currently reads this hardcoded path, so the path passed to `Database` should remain `Path.of("data", "bachdb.log")` until path handling is made consistent across the writer and reader. The log file itself should generally not be committed to version control.
-
-## Getting started
+## Getting Started
 
 ### Prerequisites
 
 - JDK 17 or later
 - Apache Maven 3.9 or later
 
-Check the installed versions:
+Check installed versions:
 
 ```bash
 java -version
 mvn -version
 ```
 
-### Build and test
+### Build and Test
 
-Clone the repository, enter the project directory, and run:
+Run the complete test suite:
 
 ```bash
 mvn clean test
 ```
 
-To compile without running tests:
+Compile without running tests:
 
 ```bash
 mvn clean compile
 ```
 
-## Using the current API
+## Phase 1 — Current API
 
-The `Database` class is the entry point for the current key-value engine.
+The existing `Database` API supports key-value operations:
 
 ```java
 import com.bachdb.Database;
-
 import java.nio.file.Path;
 
 public class Example {
@@ -180,78 +130,139 @@ public class Example {
             db.set("name", "Vijit");
             db.set("city", "Gwalior");
 
-            System.out.println(db.get("name")); // Vijit
+            System.out.println(db.get("name"));
 
             db.delete("city");
-            System.out.println(db.get("city")); // null
+            System.out.println(db.get("city"));
         }
     }
 }
 ```
 
-`Database` implements `AutoCloseable`, so try-with-resources closes the underlying log file channel when the database is no longer in use.
+## Phase 2 — Storage Design
 
-## Log format
+### Page
 
-The current log uses a simple pipe-delimited, line-oriented representation:
+Each page has a fixed size of 4096 bytes and provides a byte-array-backed `ByteBuffer` for accessing its contents.
 
-```text
-OPERATION|KEY|VALUE
-```
+### PageManager
 
-Examples:
+Uses positional file operations to read and write pages at offsets calculated from their page IDs:
 
-```text
-SET|name|Vijit
-DELETE|name|
-```
+[
+\text{offset} = \text{pageId} \times 4096
+]
 
-A `DELETE` record has an empty value field. The reader preserves trailing empty fields while splitting each record, allowing it to distinguish the three fields.
+### Record
 
-To keep this initial format unambiguous, the current implementation rejects pipe characters and newline characters in fields. This is a deliberately simple first serialization format; a length-prefixed or otherwise escaped binary format can replace it in a later milestone.
+Records are serialized into binary form using:
 
-## Tests
+| Field        |     Size |
+| ------------ | -------: |
+| Record ID    |  4 bytes |
+| Value length |  4 bytes |
+| Value        | Variable |
 
-JUnit tests currently cover:
+The value is encoded using UTF-8.
 
-- Creation and validation of `SET` and `DELETE` entries.
-- Appending individual and multiple entries to the log.
-- Reading and reconstructing entries from the log.
-- Basic in-memory `SET`, `GET`, and `DELETE` behaviour.
-- Database-level operations and recovery after closing and reopening the database.
+### SlottedPage
 
-Run the full test suite with:
+A slotted page organises records within a fixed-size page using:
 
-```bash
-mvn clean test
-```
+- A 12-byte header containing slot count and free-space boundaries.
+- An 8-byte slot entry containing the record offset and length.
+- A record data region that grows backward from the end of the page.
 
-## Development roadmap
+This allows records to be retrieved through their slot IDs without sequentially scanning preceding records.
 
-BachDB is being developed incrementally. The planned milestones are:
+### PageAllocator
 
-- [x] **Phase 1 — Persistent Key-Value Storage:** in-memory map, `SET`/`GET`/`DELETE`, append-only log, serialization, and startup log replay.
-- [ ] **Phase 2 — Page-Based Storage Engine:** fixed-size 4096-byte pages, page abstraction, record serialization, slotted pages, and page allocation.
-- [ ] **Phase 3 — B+ Tree Indexing:** search, insertion, node splitting, deletion, rebalancing, and range scans.
-- [ ] **Phase 4 — SQL Parser and Execution Engine:** tokenizer, parser, AST, basic SQL statements, and query execution.
-- [ ] **Phase 5 — Transactions and Crash Recovery:** transaction management, write-ahead logging, commit/rollback, recovery, and concurrency control.
-- [ ] **Phase 6 — Buffer Pool and Query Optimization:** page cache, replacement policy, dirty-page management, and basic query optimization.
-- [ ] **Phase 7 — Benchmarking and Optimization:** storage and query benchmarks, profiling, and comparison with SQLite.
+Tracks page allocation using an in-memory `BitSet`. It identifies existing pages from the data file size, allocates available page IDs, and supports freeing and reusing page IDs.
 
-The roadmap describes intended work; unchecked items are not implemented yet.
+Persistent allocation metadata has not yet been implemented.
 
-## Current limitations
+## Development Roadmap
 
-This implementation is intentionally small and should not be treated as production-ready. Current limitations include:
+- [x] **Phase 1 — Persistent Key-Value Storage**
 
-- The complete log is replayed during startup; recovery time therefore grows with log size.
-- The log is append-only and does not yet support checkpointing or compaction.
-- The current text format restricts characters that can appear in keys and values.
-- Crash consistency, explicit durability guarantees, and handling of incomplete trailing records need further work.
-- The log path is currently hardcoded in the reader as `data/bachdb.log`; configurable path handling still needs to be made consistent between log writes and reads.
-- There is no transaction isolation, concurrent access control, SQL layer, page manager, or index yet.
-- The current `HashMap` is an in-memory state representation; it is not itself the page-based storage engine planned for later phases.
+  - In-memory key-value store.
+  - `SET`, `GET`, and `DELETE`.
+  - Append-only log persistence.
+  - Serialization and deserialization.
+  - Startup recovery through log replay.
 
-## Project direction
+- [x] **Phase 2 — Page-Based Storage Components**
 
-The goal of BachDB is to understand and implement database internals rather than wrap an existing database. Each milestone will build on the previous one, keeping the implementation small enough to reason about while introducing the core ideas behind relational database systems.
+  - Fixed-size 4096-byte pages.
+  - Page abstraction and page manager.
+  - Record serialization and deserialization.
+  - Slotted pages.
+  - Basic page allocation and reuse.
+
+- [ ] **Phase 2 Integration — Storage Engine**
+
+  - Adapt records to represent Phase 1 key-value data.
+  - Build a storage engine around the page components.
+  - Implement persistent key-value insertion and retrieval.
+  - Implement deletion.
+  - Integrate the new storage engine with `Database`.
+  - Verify persistence across restarts.
+  - Preserve existing Phase 1 functionality.
+
+- [ ] **Phase 3 — B+ Tree Indexing**
+
+  - B+ Tree implementation.
+  - Search and insertion.
+  - Node splitting and merging.
+  - Deletion and rebalancing.
+  - Range queries and index scans.
+
+- [ ] **Phase 4 — SQL Parser and Execution Engine**
+
+  - Lexer and tokenizer.
+  - Parser and abstract syntax tree.
+  - `CREATE TABLE`.
+  - `INSERT`, `SELECT`, `UPDATE`, and `DELETE`.
+  - `WHERE` and `ORDER BY`.
+  - Query execution.
+
+- [ ] **Phase 5 — Transactions and Crash Recovery**
+
+  - Transaction manager.
+  - Write-Ahead Logging.
+  - Commit and rollback.
+  - Undo/redo recovery.
+  - Concurrency control.
+
+- [ ] **Phase 6 — Buffer Pool and Query Optimization**
+
+  - Buffer pool and page cache.
+  - LRU replacement.
+  - Dirty-page management.
+  - Sequential scans and index scans.
+  - Basic query optimization.
+
+- [ ] **Phase 7 — Benchmarking and Optimization**
+
+  - Insert throughput.
+  - Point and range query performance.
+  - Sequential scan performance.
+  - Memory and disk usage.
+  - Comparison with SQLite.
+  - Performance optimization.
+
+## Current Limitations
+
+- Phase 1 and Phase 2 are not yet integrated.
+- The current `Record` representation uses an integer ID and string value, rather than the key-value representation used by Phase 1.
+- Page allocation metadata is currently maintained in memory and does not persist across restarts.
+- The Phase 1 log uses a simple pipe-delimited text format.
+- Log compaction and checkpointing are not implemented.
+- The page storage components do not yet provide a complete database-level persistence and recovery mechanism.
+- Transactions, concurrency control, indexing, and SQL execution have not been implemented.
+
+## Project Direction
+
+BachDB is being developed incrementally to understand and implement the internal mechanisms of relational database systems.
+
+The immediate objective is to integrate the persistent key-value functionality from Phase 1 with the page-based storage components from Phase 2. Subsequent milestones will build on this integrated storage foundation.
